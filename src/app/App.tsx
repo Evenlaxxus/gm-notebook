@@ -5,6 +5,7 @@ import { createId as makeId } from '../domain/ids'
 import { createNote as makeNote, initialTree } from '../domain/initialTree'
 import { findFirstNode, findNode, findNodePath, findParentNode, getImagesInNode, moveNode, removeNode, updateNode } from '../domain/tree'
 import { deleteNotebook, loadNotebook, saveNotebook } from '../storage/indexedDb'
+import { exportNotebookFile, importNotebookFile } from '../storage/notebookFile'
 import NoteEditor from '../features/editor/NoteEditor'
 import TreeGraph from '../features/graph/TreeGraph'
 import './App.scss'
@@ -42,6 +43,8 @@ function App() {
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saveRetry, setSaveRetry] = useState(0)
+  const [fileMessage, setFileMessage] = useState('')
+  const [isFileBusy, setIsFileBusy] = useState(false)
   const handleMoveNode = useCallback((movingId: string, targetId: string) => {
     setTree((currentTree) => moveNode(currentTree, movingId, targetId) ?? currentTree)
   }, [])
@@ -67,6 +70,7 @@ function App() {
     setDialog({ kind: 'delete', nodeId: node.id, value: node.name })
   }, [])
   const imageInputRef = useRef<HTMLInputElement>(null)
+  const notebookInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const drawerRef = useRef<HTMLElement>(null)
@@ -186,6 +190,54 @@ function App() {
     setLoadError('')
     setStorageStatus('loading')
     setLoadAttempt((attempt) => attempt + 1)
+  }
+
+  async function exportNotebook() {
+    setIsFileBusy(true)
+    setFileMessage('')
+    try {
+      const contents = await exportNotebookFile({ id: 'main', root: tree })
+      const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `gm-notebook-${new Date().toISOString().slice(0, 10)}.json`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 0)
+      setFileMessage('Zapisano plik notesu.')
+    } catch {
+      setFileMessage('Nie udalo sie zapisac pliku notesu.')
+    } finally {
+      setIsFileBusy(false)
+    }
+  }
+
+  async function importNotebook(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    if (!window.confirm('Wczytanie pliku zastapi obecny notes. Czy kontynuowac?')) return
+
+    setIsFileBusy(true)
+    setFileMessage('')
+    try {
+      const notebook = importNotebookFile(await file.text())
+      const nextImageUrls = Object.fromEntries(getImagesInNode(notebook.root).map((block) => [
+        block.id,
+        URL.createObjectURL(block.blob),
+      ]))
+      Object.values(imageUrls).forEach((url) => URL.revokeObjectURL(url))
+      setTree(notebook.root)
+      setSelectedId(findFirstNode(notebook.root)?.id ?? '')
+      setCollapsedIds([])
+      setImageUrls(nextImageUrls)
+      setEditorMessage('')
+      setStorageStatus('saving')
+      setFileMessage('Wczytano plik notesu.')
+    } catch (error) {
+      setFileMessage(error instanceof Error ? error.message : 'Nie udalo sie wczytac pliku notesu.')
+    } finally {
+      setIsFileBusy(false)
+    }
   }
 
   async function resetStorageAfterConfirmation() {
@@ -379,11 +431,22 @@ function App() {
               title={isSidebarOpen ? 'Zamknij panel boczny' : 'Otworz panel boczny'}
               onClick={() => setIsSidebarOpen((open) => !open)}
             ><span className="graph-view__menu-icon" aria-hidden="true"><i /><i /><i /></span></button>
+            <input
+              ref={notebookInputRef}
+              className="graph-view__file-input"
+              type="file"
+              accept=".json,application/json"
+              aria-label="Wybierz plik notesu"
+              onChange={importNotebook}
+            />
             <div className="graph-view__status-actions">
+              <button className="graph-view__file-action" type="button" disabled={!isHydrated || storageStatus === 'load-error' || isFileBusy} onClick={() => void exportNotebook()}>Eksportuj</button>
+              <button className="graph-view__file-action" type="button" disabled={!isHydrated || storageStatus === 'load-error' || isFileBusy} onClick={() => notebookInputRef.current?.click()}>Wczytaj plik</button>
               <span className={`graph-view__save-status graph-view__save-status--${storageStatus}`} aria-live="polite">
                 {storageStatus === 'loading' || storageStatus === 'load-error' ? 'Wczytywanie...' : storageStatus === 'saving' ? 'Zapisywanie...' : storageStatus === 'error' ? 'Blad zapisu' : 'Zapisano lokalnie'}
               </span>
               {storageStatus === 'error' && <button className="graph-view__retry" type="button" onClick={() => setSaveRetry((retry) => retry + 1)}>Ponow zapis</button>}
+              {fileMessage && <span className="graph-view__file-message" role="status">{fileMessage}</span>}
             </div>
           </header>
           <div

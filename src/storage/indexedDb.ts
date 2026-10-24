@@ -134,7 +134,7 @@ function isValidNode(value: unknown, ids: Set<string>, depth: number, count: { v
     && value.children.every((child) => isValidNode(child, ids, depth + 1, count))
 }
 
-function isValidNotebook(value: unknown): value is Notebook {
+export function isValidNotebook(value: unknown): value is Notebook {
   if (!isRecord(value) || !isValidId(value.id) || !isRecord(value.root)) return false
   const ids = new Set<string>()
   return isValidNode(value.root, ids, 0, { value: 0 })

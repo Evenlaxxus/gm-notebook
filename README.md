@@ -25,6 +25,8 @@ src/
 `App.tsx` is kept as a small compatibility entry point. The application implementation lives in `app/App.tsx`.
 Styles use Sass modules and BEM class names (`block__element--modifier`). Shared colors, surfaces, shadows, and breakpoints are defined in `styles/_tokens.scss`.
 
+Notebook data is saved automatically in the browser. Use **Eksportuj** to download a JSON backup (including images), or **Wczytaj plik** to replace the current notebook from a previously exported file.
+
 ## Commands
 
 - `npm run dev` starts the Vite development server.
