@@ -20,6 +20,7 @@ export interface TextBlock {
   id: string
   type: 'text'
   text: string
+  contentFormat?: 'html'
   x?: number
   y?: number
   width?: number

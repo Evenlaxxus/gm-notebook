@@ -88,6 +88,7 @@ function isValidBlock(value: unknown, ids: Set<string>): value is NoteBlock {
   if (value.type === 'text') {
     return typeof value.text === 'string'
       && value.text.length <= MAX_TEXT_LENGTH
+      && (value.contentFormat === undefined || value.contentFormat === 'html')
       && isOptionalNumber(value.width, 1, 100)
   }
 

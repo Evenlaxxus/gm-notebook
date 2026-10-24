@@ -27,6 +27,8 @@ Styles use Sass modules and BEM class names (`block__element--modifier`). Shared
 
 Notebook data is saved automatically in the browser. Use **Eksportuj** to download a JSON backup (including images), or **Wczytaj plik** to replace the current notebook from a previously exported file.
 
+Text blocks use a rich-text editor with bold, italic, underline, strikethrough, bullet and numbered lists, undo/redo, and editable tables. Tables support resizing, adding and removing rows and columns, and merging or splitting cells. Existing plain-text blocks are preserved and converted to editable rich text when opened.
+
 ## Commands
 
 - `npm run dev` starts the Vite development server.

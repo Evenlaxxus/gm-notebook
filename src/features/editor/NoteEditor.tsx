@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { NoteBlock } from '../../domain/model'
+import TextBlockEditor from './TextBlockEditor'
 import './NoteEditor.scss'
 
 type NoteEditorProps = {
@@ -74,7 +75,7 @@ export default function NoteEditor({
     const canvas = event.currentTarget.closest('.note-editor__canvas')
     const blockElement = event.currentTarget.closest('.note-editor__block')
     const canvasWidth = canvas?.getBoundingClientRect().width ?? 0
-    const blockHeight = blockElement?.getBoundingClientRect().height ?? 0
+    const blockHeight = blockElement?.querySelector('.note-editor__prose')?.getBoundingClientRect().height ?? 0
     if (canvasWidth === 0 || blockHeight === 0) return
     textResizeRef.current = {
       pointerId: event.pointerId,
@@ -106,7 +107,7 @@ export default function NoteEditor({
     event.preventDefault()
     event.stopPropagation()
     const canvasWidth = event.currentTarget.closest('.note-editor__canvas')?.getBoundingClientRect().width ?? 0
-    const blockHeight = event.currentTarget.closest('.note-editor__block')?.getBoundingClientRect().height ?? 106
+    const blockHeight = event.currentTarget.closest('.note-editor__block')?.querySelector('.note-editor__prose')?.getBoundingClientRect().height ?? 106
     if (canvasWidth === 0) return
     const step = event.shiftKey ? 10 : 2
     const minWidth = Math.min((180 / canvasWidth) * 100, 100 - (block.x ?? 8))
@@ -206,26 +207,15 @@ export default function NoteEditor({
             {block.type === 'text' ? (
               <>
                 <button className="note-editor__block-remove" type="button" aria-label="Usun blok" onClick={() => onRemoveBlock(block.id)}>x</button>
-                <textarea
-                  className="note-editor__textarea"
-                  aria-label="Tresc bloku tekstowego"
-                  placeholder="Wpisz tekst..."
-                  value={block.text}
-                  rows={4}
-                  style={block.height ? { height: `${block.height}px` } : undefined}
-                  onChange={(event) => onUpdateBlock(block.id, (current) => current.type === 'text' ? { ...current, text: event.target.value } : current)}
-                />
-                <button
-                  className="note-editor__text-resize"
-                  type="button"
-                  aria-label="Zmien szerokosc i wysokosc bloku tekstowego"
-                  title="Przeciagnij, aby zmienic szerokosc i wysokosc"
-                  onPointerDown={(event) => startTextResize(event, block)}
-                  onPointerMove={(event) => resizeText(event, block.id)}
-                  onPointerUp={finishTextResize}
-                  onPointerCancel={finishTextResize}
-                  onLostPointerCapture={finishTextResize}
-                  onKeyDown={(event) => resizeTextWithKeyboard(event, block)}
+                <TextBlockEditor
+                  block={block}
+                  onChange={(text) => onUpdateBlock(block.id, (current) => current.type === 'text'
+                    ? { ...current, text, contentFormat: 'html' }
+                    : current)}
+                  onResizeStart={startTextResize}
+                  onResize={resizeText}
+                  onResizeEnd={finishTextResize}
+                  onResizeKeyDown={resizeTextWithKeyboard}
                 />
               </>
             ) : (

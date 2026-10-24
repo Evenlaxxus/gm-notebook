@@ -264,27 +264,181 @@
     }
   }
 
-  &__textarea {
-    width: 100%;
+  &__format-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 5px 7px;
+    border: 1px solid var(--color-border-soft);
+    border-radius: 5px;
+    background: var(--color-surface-soft);
+
+    > button {
+      width: 30px;
+      min-width: 30px;
+      height: 30px;
+      min-height: 30px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 1px solid var(--color-border-soft);
+      border-radius: 4px;
+      color: var(--color-text);
+      background: var(--color-control);
+      font: inherit;
+      font-size: 10px;
+      cursor: pointer;
+
+      > svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      &:hover:not(:disabled) {
+        background: var(--color-accent-hover);
+      }
+
+      &[aria-pressed='true'] {
+        border-color: var(--color-accent-strong);
+        background: var(--color-accent-hover);
+      }
+
+      &:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--color-accent-strong);
+        outline-offset: 1px;
+      }
+    }
+
+    .note-editor__toolbar-icon {
+      position: relative;
+      display: inline-flex;
+
+      > svg:last-child {
+        position: absolute;
+        right: -5px;
+        bottom: -4px;
+        width: 10px;
+        height: 10px;
+        padding: 1px;
+        border-radius: 50%;
+        background: var(--color-control);
+      }
+    }
+  }
+
+  &__format-toolbar--table {
+    margin-top: 4px;
+  }
+
+  &__content {
     min-height: 106px;
-    display: block;
+
+    > div {
+      height: 100%;
+      min-height: 106px;
+    }
+  }
+
+  &__prose {
+    width: 100%;
+    height: 100%;
+    min-height: 106px;
+    overflow: auto;
     padding: 10px 11px;
     border: 1px solid transparent;
-    border-radius: 0 0 5px 5px;
+    border-radius: 5px;
     outline: 0;
     color: var(--color-text);
     background: var(--color-control);
     font: 13px/1.8 var(--font-family);
-    resize: vertical;
+    overflow-wrap: anywhere;
 
     &:hover {
       border-color: var(--color-border-soft);
+    }
+
+    &__content {
+      min-height: 106px;
     }
 
     &:focus {
       border-color: var(--color-accent-strong);
       background: var(--color-control-focus);
       box-shadow: 0 0 0 2px var(--color-accent-focus);
+    }
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+
+    p,
+    ul,
+    ol,
+    blockquote,
+    pre {
+      margin: 0 0 8px;
+    }
+
+    ul,
+    ol {
+      padding-left: 24px;
+    }
+
+    blockquote {
+      padding-left: 12px;
+      border-left: 3px solid var(--color-border-soft);
+      color: var(--color-text-soft);
+    }
+
+    pre {
+      overflow-x: auto;
+      padding: 8px;
+      border-radius: 4px;
+      background: var(--color-surface-soft);
+    }
+
+    .tableWrapper {
+      max-width: 100%;
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    th,
+    td {
+      min-width: 40px;
+      padding: 6px 8px;
+      border: 1px solid var(--color-border-soft);
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+
+    th {
+      background: var(--color-surface-soft);
+      font-weight: 700;
+      text-align: left;
+    }
+
+    .selectedCell::after {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      background: var(--color-accent-focus);
+      pointer-events: none;
+      content: '';
     }
   }
 
