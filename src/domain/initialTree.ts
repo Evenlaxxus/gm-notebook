@@ -11,8 +11,9 @@ export function createNote(text: string): Note {
       type: 'text' as const,
       text: paragraph,
       x: 8,
-      y: 20 + index * 180,
+      y: 20 + index * 260,
       width: 82,
+      height: 106,
     })),
   }
 }

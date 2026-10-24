@@ -2,7 +2,7 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { StarterKit } from '@tiptap/starter-kit'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Bold, Columns3, Italic, List, ListMinus, ListOrdered, ListPlus, Merge, Minus, Plus, Redo2, Split, Strikethrough, Table2, Trash2, Underline, Undo2 } from 'lucide-react'
-import type { ReactNode, PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useState, type ReactNode, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { TextBlock } from '../../domain/model'
 
 type TextBlockEditorProps = {
@@ -40,6 +40,7 @@ export default function TextBlockEditor({
   onResizeEnd,
   onResizeKeyDown,
 }: TextBlockEditorProps) {
+  const [isFocused, setIsFocused] = useState(false)
   const editor = useEditor({
     extensions,
     content: block.contentFormat === 'html' ? block.text : legacyTextToHtml(block.text),
@@ -51,6 +52,8 @@ export default function TextBlockEditor({
       },
     },
     onUpdate: ({ editor: currentEditor }) => onChange(currentEditor.getHTML()),
+    onFocus: () => setIsFocused(true),
+    onBlur: () => setIsFocused(false),
   }, [block.id])
   const toolbarState = useEditorState({
     editor,
@@ -107,27 +110,29 @@ export default function TextBlockEditor({
 
   return (
     <>
-      <div className="note-editor__format-toolbar" role="toolbar" aria-label="Formatowanie tekstu">
-        {action('Pogrubienie', 'Pogrubienie', <Bold aria-hidden="true" />, () => editor.chain().focus().toggleBold().run(), activeToolbarState.bold)}
-        {action('Kursywa', 'Kursywa', <Italic aria-hidden="true" />, () => editor.chain().focus().toggleItalic().run(), activeToolbarState.italic)}
-        {action('Podkreślenie', 'Podkreślenie', <Underline aria-hidden="true" />, () => editor.chain().focus().toggleUnderline().run(), activeToolbarState.underline)}
-        {action('Przekreślenie', 'Przekreślenie', <Strikethrough aria-hidden="true" />, () => editor.chain().focus().toggleStrike().run(), activeToolbarState.strike)}
-        {action('Lista punktowana', 'Lista punktowana', <List aria-hidden="true" />, () => editor.chain().focus().toggleBulletList().run(), activeToolbarState.bulletList)}
-        {action('Lista numerowana', 'Lista numerowana', <ListOrdered aria-hidden="true" />, () => editor.chain().focus().toggleOrderedList().run(), activeToolbarState.orderedList)}
-        {action('Cofnij', 'Cofnij', <Undo2 aria-hidden="true" />, () => editor.chain().focus().undo().run(), false, !activeToolbarState.canUndo)}
-        {action('Ponów', 'Ponów', <Redo2 aria-hidden="true" />, () => editor.chain().focus().redo().run(), false, !activeToolbarState.canRedo)}
-        {action('Wstaw tabelę', 'Wstaw tabelę 3 na 3', <Table2 aria-hidden="true" />, () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
+      <div className={`note-editor__text-tools${isFocused ? ' note-editor__text-tools--visible' : ''}`}>
+        <div className="note-editor__format-toolbar" role="toolbar" aria-label="Formatowanie tekstu">
+          {action('Pogrubienie', 'Pogrubienie', <Bold aria-hidden="true" />, () => editor.chain().focus().toggleBold().run(), activeToolbarState.bold)}
+          {action('Kursywa', 'Kursywa', <Italic aria-hidden="true" />, () => editor.chain().focus().toggleItalic().run(), activeToolbarState.italic)}
+          {action('Podkreślenie', 'Podkreślenie', <Underline aria-hidden="true" />, () => editor.chain().focus().toggleUnderline().run(), activeToolbarState.underline)}
+          {action('Przekreślenie', 'Przekreślenie', <Strikethrough aria-hidden="true" />, () => editor.chain().focus().toggleStrike().run(), activeToolbarState.strike)}
+          {action('Lista punktowana', 'Lista punktowana', <List aria-hidden="true" />, () => editor.chain().focus().toggleBulletList().run(), activeToolbarState.bulletList)}
+          {action('Lista numerowana', 'Lista numerowana', <ListOrdered aria-hidden="true" />, () => editor.chain().focus().toggleOrderedList().run(), activeToolbarState.orderedList)}
+          {action('Cofnij', 'Cofnij', <Undo2 aria-hidden="true" />, () => editor.chain().focus().undo().run(), false, !activeToolbarState.canUndo)}
+          {action('Ponów', 'Ponów', <Redo2 aria-hidden="true" />, () => editor.chain().focus().redo().run(), false, !activeToolbarState.canRedo)}
+          {action('Wstaw tabelę', 'Wstaw tabelę 3 na 3', <Table2 aria-hidden="true" />, () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
+        </div>
+        <div className="note-editor__format-toolbar note-editor__format-toolbar--table" role="toolbar" aria-label="Edycja tabeli">
+          {action('Dodaj wiersz', 'Dodaj wiersz poniżej', <span className="note-editor__toolbar-icon"><ListPlus aria-hidden="true" /><Plus aria-hidden="true" /></span>, () => editor.chain().focus().addRowAfter().run(), false, !activeToolbarState.table)}
+          {action('Usuń wiersz', 'Usuń bieżący wiersz', <ListMinus aria-hidden="true" />, () => editor.chain().focus().deleteRow().run(), false, !activeToolbarState.table)}
+          {action('Dodaj kolumnę', 'Dodaj kolumnę po bieżącej', <span className="note-editor__toolbar-icon"><Columns3 aria-hidden="true" /><Plus aria-hidden="true" /></span>, () => editor.chain().focus().addColumnAfter().run(), false, !activeToolbarState.table)}
+          {action('Usuń kolumnę', 'Usuń bieżącą kolumnę', <span className="note-editor__toolbar-icon"><Columns3 aria-hidden="true" /><Minus aria-hidden="true" /></span>, () => editor.chain().focus().deleteColumn().run(), false, !activeToolbarState.table)}
+          {action('Scal komórki', 'Scal zaznaczone komórki', <Merge aria-hidden="true" />, () => editor.chain().focus().mergeCells().run(), false, !activeToolbarState.canMergeCells)}
+          {action('Podziel komórkę', 'Podziel komórkę', <Split aria-hidden="true" />, () => editor.chain().focus().splitCell().run(), false, !activeToolbarState.canSplitCell)}
+          {action('Usuń tabelę', 'Usuń tabelę', <Trash2 aria-hidden="true" />, () => editor.chain().focus().deleteTable().run(), false, !activeToolbarState.table)}
+        </div>
       </div>
-      <div className="note-editor__format-toolbar note-editor__format-toolbar--table" role="toolbar" aria-label="Edycja tabeli">
-        {action('Dodaj wiersz', 'Dodaj wiersz poniżej', <span className="note-editor__toolbar-icon"><ListPlus aria-hidden="true" /><Plus aria-hidden="true" /></span>, () => editor.chain().focus().addRowAfter().run(), false, !activeToolbarState.table)}
-        {action('Usuń wiersz', 'Usuń bieżący wiersz', <ListMinus aria-hidden="true" />, () => editor.chain().focus().deleteRow().run(), false, !activeToolbarState.table)}
-        {action('Dodaj kolumnę', 'Dodaj kolumnę po bieżącej', <span className="note-editor__toolbar-icon"><Columns3 aria-hidden="true" /><Plus aria-hidden="true" /></span>, () => editor.chain().focus().addColumnAfter().run(), false, !activeToolbarState.table)}
-        {action('Usuń kolumnę', 'Usuń bieżącą kolumnę', <span className="note-editor__toolbar-icon"><Columns3 aria-hidden="true" /><Minus aria-hidden="true" /></span>, () => editor.chain().focus().deleteColumn().run(), false, !activeToolbarState.table)}
-        {action('Scal komórki', 'Scal zaznaczone komórki', <Merge aria-hidden="true" />, () => editor.chain().focus().mergeCells().run(), false, !activeToolbarState.canMergeCells)}
-        {action('Podziel komórkę', 'Podziel komórkę', <Split aria-hidden="true" />, () => editor.chain().focus().splitCell().run(), false, !activeToolbarState.canSplitCell)}
-        {action('Usuń tabelę', 'Usuń tabelę', <Trash2 aria-hidden="true" />, () => editor.chain().focus().deleteTable().run(), false, !activeToolbarState.table)}
-      </div>
-      <div className="note-editor__content" style={block.height ? { height: `${block.height}px` } : undefined}>
+      <div className="note-editor__content" style={{ height: `${block.height ?? 106}px` }}>
         <EditorContent editor={editor} />
       </div>
       <button

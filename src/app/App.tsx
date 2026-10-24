@@ -7,6 +7,7 @@ import { findFirstNode, findNode, findNodePath, findParentNode, getImagesInNode,
 import { deleteNotebook, loadNotebook, saveNotebook } from '../storage/indexedDb'
 import { exportNotebookFile, importNotebookFile } from '../storage/notebookFile'
 import NoteEditor from '../features/editor/NoteEditor'
+import { hasTextBlockOverlap } from '../features/editor/textBlockLayout'
 import TreeGraph from '../features/graph/TreeGraph'
 import './App.scss'
 
@@ -312,6 +313,32 @@ function App() {
   }
 
   function updateBlock(blockId: string, update: (block: NoteBlock) => NoteBlock) {
+    const currentBlock = noteNode?.note.blocks.find((block) => block.id === blockId)
+    if (!currentBlock) return
+    const nextBlock = update(currentBlock)
+    if (currentBlock.type === 'text' && nextBlock.type === 'text') {
+      const geometryChanged = currentBlock.x !== nextBlock.x
+        || currentBlock.y !== nextBlock.y
+        || currentBlock.width !== nextBlock.width
+        || currentBlock.height !== nextBlock.height
+      const canvas = document.querySelector<HTMLElement>('.note-editor__canvas')
+      const element = canvas && Array.from(canvas.querySelectorAll<HTMLElement>('.note-editor__block--text'))
+        .find((candidate) => candidate.dataset.blockId === blockId)
+      const prose = element?.querySelector<HTMLElement>('.note-editor__prose')
+      if (geometryChanged && canvas && element && prose) {
+        const canvasBounds = canvas.getBoundingClientRect()
+        const elementBounds = element.getBoundingClientRect()
+        const proseHeight = prose.getBoundingClientRect().height
+        const left = canvasBounds.left + ((nextBlock.x ?? 8) / 100) * canvasBounds.width
+        const top = canvasBounds.top + (nextBlock.y ?? 20)
+        const width = ((nextBlock.width ?? 82) / 100) * canvasBounds.width
+        const height = elementBounds.height + (nextBlock.height ?? proseHeight) - proseHeight
+        if (hasTextBlockOverlap(canvas, blockId, { left, top, right: left + width, bottom: top + height })) {
+          setEditorMessage('Okna tekstowe nie mogą na siebie nachodzić.')
+          return
+        }
+      }
+    }
     updateSelectedNote((note) => ({
       ...note,
       blocks: note.blocks.map((block) => block.id === blockId ? update(block) : block),
@@ -320,10 +347,14 @@ function App() {
 
   function addTextBlock() {
     if (!noteNode) return
+    const canvas = document.querySelector<HTMLElement>('.note-editor__canvas')
+    const canvasTop = canvas?.getBoundingClientRect().top ?? 0
+    const textBlocks = canvas ? Array.from(canvas.querySelectorAll<HTMLElement>('.note-editor__block--text')) : []
+    const y = textBlocks.length
+      ? Math.max(...textBlocks.map((element) => element.getBoundingClientRect().bottom - canvasTop)) + 16
+      : Math.max(20, ...noteNode.note.blocks.filter((item) => item.type === 'text').map((item) => (item.y ?? 20) + 240))
     const block: TextBlock = {
-      id: makeId(), type: 'text', text: '', x: 8,
-      y: Math.max(20, ...noteNode.note.blocks.map((item) => (item.y ?? 20) + 170)),
-      width: 82,
+      id: makeId(), type: 'text', text: '', x: 8, y, width: 82, height: 106,
     }
     updateSelectedNote((note) => ({ ...note, blocks: [...note.blocks, block] }))
     setEditorMessage('Dodano pole tekstowe.')
@@ -375,8 +406,10 @@ function App() {
     const block = noteNode.note.blocks.find((item) => item.id === blockId)
     const bounds = event.currentTarget.getBoundingClientRect()
     if (!block || bounds.width === 0) return
-    const nextX = Math.max(0, Math.min(100 - (block.width ?? 82), ((event.clientX - bounds.left) / bounds.width) * 100))
-    const nextY = Math.max(0, event.clientY - bounds.top - 18)
+    const offsetX = Number(event.dataTransfer.getData('application/x-note-offset-x')) || 0
+    const offsetY = Number(event.dataTransfer.getData('application/x-note-offset-y')) || 0
+    const nextX = Math.max(0, Math.min(100 - (block.width ?? 82), ((event.clientX - bounds.left - offsetX) / bounds.width) * 100))
+    const nextY = Math.max(0, event.clientY - bounds.top - offsetY)
     updateBlock(blockId, (current) => ({ ...current, x: nextX, y: nextY }))
   }
 

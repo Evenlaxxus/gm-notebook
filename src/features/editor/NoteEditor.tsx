@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { NoteBlock } from '../../domain/model'
 import TextBlockEditor from './TextBlockEditor'
+import { hasTextBlockOverlap } from './textBlockLayout'
 import './NoteEditor.scss'
 
 type NoteEditorProps = {
@@ -16,6 +17,15 @@ type NoteEditorProps = {
   onUpdateBlock: (blockId: string, update: (block: NoteBlock) => NoteBlock) => void
   onMoveBlock: (event: DragEvent<HTMLDivElement>) => void
   onRemoveBlock: (blockId: string) => void
+}
+
+type BlockDragPreview = {
+  blockId: string
+  x: number
+  y: number
+  width: number
+  height: number
+  valid: boolean
 }
 
 export default function NoteEditor({
@@ -35,8 +45,10 @@ export default function NoteEditor({
   const [isRenaming, setIsRenaming] = useState(false)
   const [draftTitle, setDraftTitle] = useState(title)
   const [renameError, setRenameError] = useState('')
+  const [dragPreview, setDragPreview] = useState<BlockDragPreview | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const cancelRenameRef = useRef(false)
+  const blockDragRef = useRef<{ blockId: string; offsetX: number; offsetY: number; height: number } | null>(null)
   const imageResizeRef = useRef<{ pointerId: number; clientX: number; width: number; x: number; canvasWidth: number } | null>(null)
   const textResizeRef = useRef<{ pointerId: number; clientX: number; clientY: number; width: number; height: number; x: number; canvasWidth: number } | null>(null)
 
@@ -141,6 +153,33 @@ export default function NoteEditor({
       : current)
   }
 
+  function updateDropPreview(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    const drag = blockDragRef.current
+    if (!drag) return
+    const block = blocks.find((item) => item.id === drag.blockId)
+    const canvasBounds = event.currentTarget.getBoundingClientRect()
+    if (!block || canvasBounds.width === 0) return
+    const width = block.width ?? 82
+    const x = Math.max(0, Math.min(100 - width, ((event.clientX - canvasBounds.left - drag.offsetX) / canvasBounds.width) * 100))
+    const y = Math.max(0, event.clientY - canvasBounds.top - drag.offsetY)
+    const left = canvasBounds.left + (x / 100) * canvasBounds.width
+    const top = canvasBounds.top + y
+    const pixelWidth = (width / 100) * canvasBounds.width
+    const valid = block.type !== 'text' || !hasTextBlockOverlap(event.currentTarget, block.id, {
+      left,
+      top,
+      right: left + pixelWidth,
+      bottom: top + drag.height,
+    })
+    setDragPreview({ blockId: block.id, x, y, width, height: drag.height, valid })
+  }
+
+  function finishBlockDrag() {
+    blockDragRef.current = null
+    setDragPreview(null)
+  }
+
   function finishImageResize(event: ReactPointerEvent<HTMLButtonElement>) {
     if (imageResizeRef.current?.pointerId === event.pointerId) imageResizeRef.current = null
   }
@@ -179,10 +218,18 @@ export default function NoteEditor({
         <input ref={imageInputRef} className="note-editor__file-input" type="file" accept="image/*" onChange={onAddImage} />
         <span className="note-editor__status" role="status" aria-live="polite">{editorMessage}</span>
       </div>
-      <div className="note-editor__canvas" onDragOver={(event) => event.preventDefault()} onDrop={onMoveBlock}>
+      <div
+        className="note-editor__canvas"
+        onDragOver={updateDropPreview}
+        onDrop={(event) => {
+          onMoveBlock(event)
+          finishBlockDrag()
+        }}
+      >
         {blocks.map((block) => (
           <section
-            className={`note-editor__block note-editor__block--${block.type}`}
+            className={`note-editor__block note-editor__block--${block.type}${dragPreview?.blockId === block.id ? ' note-editor__block--dragging' : ''}`}
+            data-block-id={block.id}
             key={block.id}
             draggable
             onDragStart={(event) => {
@@ -201,7 +248,25 @@ export default function NoteEditor({
                 return
               }
               event.dataTransfer.setData('application/x-note-block', block.id)
+              event.dataTransfer.setData('application/x-note-offset-x', String(event.clientX - bounds.left))
+              event.dataTransfer.setData('application/x-note-offset-y', String(event.clientY - bounds.top))
+              event.dataTransfer.effectAllowed = 'move'
+              blockDragRef.current = {
+                blockId: block.id,
+                offsetX: event.clientX - bounds.left,
+                offsetY: event.clientY - bounds.top,
+                height: bounds.height,
+              }
+              setDragPreview({
+                blockId: block.id,
+                x: block.x ?? 8,
+                y: block.y ?? 20,
+                width: block.width ?? 82,
+                height: bounds.height,
+                valid: true,
+              })
             }}
+            onDragEnd={finishBlockDrag}
             style={{ left: `${block.x ?? 8}%`, top: `${block.y ?? 20}px`, width: `${block.width ?? 82}%` }}
           >
             {block.type === 'text' ? (
@@ -248,6 +313,13 @@ export default function NoteEditor({
             )}
           </section>
         ))}
+        {dragPreview && (
+          <div
+            className={`note-editor__drop-preview${dragPreview.valid ? '' : ' note-editor__drop-preview--invalid'}`}
+            aria-hidden="true"
+            style={{ left: `${dragPreview.x}%`, top: `${dragPreview.y}px`, width: `${dragPreview.width}%`, height: `${dragPreview.height}px` }}
+          />
+        )}
         {blocks.length === 0 && <p className="note-editor__empty">Dodaj blok tekstu albo obraz.</p>}
       </div>
     </article>
