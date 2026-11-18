@@ -1,8 +1,13 @@
-import { useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
-import type { NoteBlock } from '../../domain/model'
+import { useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent, type PointerEvent as ReactPointerEvent, type ChangeEvent } from 'react'
+import type { Editor } from '@tiptap/core'
+import type { NoteBlock, TextBlock } from '../../domain/model'
+import SharedTextToolbar from './SharedTextToolbar'
 import TextBlockEditor from './TextBlockEditor'
-import { hasTextBlockOverlap } from './textBlockLayout'
+import { findFreePosition, hasBlockOverlap } from './textBlockLayout'
+import { plainTextToHtml, textBlockToHtml } from './textBlockContent'
 import './NoteEditor.scss'
+
+type CanvasPoint = { x: number; y: number }
 
 type NoteEditorProps = {
   title: string
@@ -11,11 +16,11 @@ type NoteEditorProps = {
   blocks: NoteBlock[]
   imageUrls: Record<string, string>
   editorMessage: string
-  imageInputRef: RefObject<HTMLInputElement | null>
-  onAddText: () => void
-  onAddImage: (event: ChangeEvent<HTMLInputElement>) => void
+  onChangeText: (blockId: string, html: string) => void
+  onCreateTextBlock: (position: CanvasPoint, initialText?: string) => string
+  onAddImage: (file: File, position: CanvasPoint) => void
   onUpdateBlock: (blockId: string, update: (block: NoteBlock) => NoteBlock) => void
-  onMoveBlock: (event: DragEvent<HTMLDivElement>) => void
+  onMoveBlock: (blockId: string, position: CanvasPoint) => void
   onRemoveBlock: (blockId: string) => void
 }
 
@@ -28,6 +33,20 @@ type BlockDragPreview = {
   valid: boolean
 }
 
+type BlockDrag = { blockId: string; offsetX: number; offsetY: number; height: number }
+
+type BlockResize = {
+  blockId: string
+  pointerId: number
+  clientX: number
+  clientY: number
+  width: number
+  height: number
+  x: number
+  y: number
+  canvasWidth: number
+}
+
 export default function NoteEditor({
   title,
   onRename,
@@ -35,8 +54,8 @@ export default function NoteEditor({
   blocks,
   imageUrls,
   editorMessage,
-  imageInputRef,
-  onAddText,
+  onChangeText,
+  onCreateTextBlock,
   onAddImage,
   onUpdateBlock,
   onMoveBlock,
@@ -46,11 +65,38 @@ export default function NoteEditor({
   const [draftTitle, setDraftTitle] = useState(title)
   const [renameError, setRenameError] = useState('')
   const [dragPreview, setDragPreview] = useState<BlockDragPreview | null>(null)
+  const [canvasContentHeight, setCanvasContentHeight] = useState(820)
+  const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
+  const [imageError, setImageError] = useState('')
   const titleInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
   const cancelRenameRef = useRef(false)
-  const blockDragRef = useRef<{ blockId: string; offsetX: number; offsetY: number; height: number } | null>(null)
-  const imageResizeRef = useRef<{ pointerId: number; clientX: number; width: number; x: number; canvasWidth: number } | null>(null)
-  const textResizeRef = useRef<{ pointerId: number; clientX: number; clientY: number; width: number; height: number; x: number; canvasWidth: number } | null>(null)
+  const blockDragRef = useRef<BlockDrag | null>(null)
+  const blockResizeRef = useRef<BlockResize | null>(null)
+  const activeEditorRef = useRef<Editor | null>(null)
+  const pendingCommandRef = useRef<{ blockId: string; command: (editor: Editor) => void } | null>(null)
+  const lastCanvasPointRef = useRef<CanvasPoint>({ x: 4, y: 20 })
+
+  const textBlocks = blocks
+    .filter((block): block is TextBlock => block.type === 'text')
+    .map((block) => {
+      const isLegacyCanvasBlock = block.width === 100 && (block.height ?? 0) >= 820
+      return {
+        ...block,
+        x: block.x ?? 4,
+        y: block.y ?? 20,
+        width: isLegacyCanvasBlock ? 40 : block.width ?? 36,
+        height: isLegacyCanvasBlock ? 160 : block.height ?? 150,
+      }
+    })
+  const imageBlocks = blocks.filter((block): block is Extract<NoteBlock, { type: 'image' }> => block.type === 'image')
+
+  function getFreePosition(preferred: CanvasPoint, width: number, height: number, blockId = '') {
+    const canvas = canvasRef.current
+    return canvas ? findFreePosition(canvas, preferred, width, height, blockId) : preferred
+  }
 
   function startRenaming() {
     setDraftTitle(title)
@@ -81,98 +127,186 @@ export default function NoteEditor({
     titleInputRef.current?.blur()
   }
 
-  function startTextResize(event: ReactPointerEvent<HTMLButtonElement>, block: Extract<NoteBlock, { type: 'text' }>) {
-    event.preventDefault()
-    event.stopPropagation()
-    const canvas = event.currentTarget.closest('.note-editor__canvas')
-    const blockElement = event.currentTarget.closest('.note-editor__block')
-    const canvasWidth = canvas?.getBoundingClientRect().width ?? 0
-    const blockHeight = blockElement?.querySelector('.note-editor__prose')?.getBoundingClientRect().height ?? 0
-    if (canvasWidth === 0 || blockHeight === 0) return
-    textResizeRef.current = {
-      pointerId: event.pointerId,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      width: block.width ?? 82,
-      height: block.height ?? blockHeight,
-      x: block.x ?? 8,
-      canvasWidth,
+  function handleEditorReady(blockId: string, editor: Editor | null) {
+    if (!editor) {
+      if (activeBlockId === blockId) {
+        activeEditorRef.current = null
+        setActiveEditor(null)
+        setActiveBlockId(null)
+      }
+      return
     }
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  function resizeText(event: ReactPointerEvent<HTMLButtonElement>, blockId: string) {
-    const resize = textResizeRef.current
-    if (!resize || resize.pointerId !== event.pointerId) return
-    const minWidth = Math.min((180 / resize.canvasWidth) * 100, 100 - resize.x)
-    const width = Math.max(minWidth, Math.min(100 - resize.x, resize.width + ((event.clientX - resize.clientX) / resize.canvasWidth) * 100))
-    const height = Math.max(106, resize.height + event.clientY - resize.clientY)
-    onUpdateBlock(blockId, (current) => current.type === 'text' ? { ...current, width, height } : current)
-  }
-
-  function finishTextResize(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (textResizeRef.current?.pointerId === event.pointerId) textResizeRef.current = null
-  }
-
-  function resizeTextWithKeyboard(event: ReactKeyboardEvent<HTMLButtonElement>, block: Extract<NoteBlock, { type: 'text' }>) {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
-    event.preventDefault()
-    event.stopPropagation()
-    const canvasWidth = event.currentTarget.closest('.note-editor__canvas')?.getBoundingClientRect().width ?? 0
-    const blockHeight = event.currentTarget.closest('.note-editor__block')?.querySelector('.note-editor__prose')?.getBoundingClientRect().height ?? 106
-    if (canvasWidth === 0) return
-    const step = event.shiftKey ? 10 : 2
-    const minWidth = Math.min((180 / canvasWidth) * 100, 100 - (block.x ?? 8))
-    const width = Math.max(minWidth, Math.min(100 - (block.x ?? 8), (block.width ?? 82) + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0)))
-    const heightStep = event.shiftKey ? 50 : 20
-    const height = Math.max(106, (block.height ?? blockHeight) + (event.key === 'ArrowDown' ? heightStep : event.key === 'ArrowUp' ? -heightStep : 0))
-    onUpdateBlock(block.id, (current) => current.type === 'text' ? { ...current, width, height } : current)
-  }
-
-  function startImageResize(event: ReactPointerEvent<HTMLButtonElement>, block: Extract<NoteBlock, { type: 'image' }>) {
-    event.preventDefault()
-    event.stopPropagation()
-    const canvasWidth = event.currentTarget.closest('.note-editor__canvas')?.getBoundingClientRect().width ?? 0
-    if (canvasWidth === 0) return
-    imageResizeRef.current = {
-      pointerId: event.pointerId,
-      clientX: event.clientX,
-      width: block.width,
-      x: block.x ?? 8,
-      canvasWidth,
+    if (activeBlockId === blockId) editor.commands.focus()
+    const pending = pendingCommandRef.current
+    if (pending?.blockId === blockId) {
+      pendingCommandRef.current = null
+      activeEditorRef.current = editor
+      setActiveEditor(editor)
+      setActiveBlockId(blockId)
+      editor.commands.focus()
+      window.requestAnimationFrame(() => pending.command(editor))
     }
-    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  function resizeImage(event: ReactPointerEvent<HTMLButtonElement>, blockId: string) {
-    const resize = imageResizeRef.current
-    if (!resize || resize.pointerId !== event.pointerId) return
-    const width = Math.max(20, Math.min(100, resize.width + ((event.clientX - resize.clientX) / resize.canvasWidth) * 100))
-    onUpdateBlock(blockId, (current) => current.type === 'image'
-      ? { ...current, width, x: Math.min(resize.x, 100 - width) }
-      : current)
+  function activateEditor(blockId: string, editor: Editor) {
+    activeEditorRef.current = editor
+    setActiveEditor(editor)
+    setActiveBlockId(blockId)
+  }
+
+  function deactivateEditor(blockId: string, editor: Editor) {
+    window.setTimeout(() => {
+      if (activeEditorRef.current === editor) {
+        activeEditorRef.current = null
+        setActiveEditor(null)
+        setActiveBlockId(null)
+      }
+      if (!editor.isDestroyed && isFrameEmpty(editor) && !blockDragRef.current) onRemoveBlock(blockId)
+    }, 0)
+  }
+
+  function isFrameEmpty(editor: Editor) {
+    if (editor.getText().trim()) return false
+    let hasRichElement = false
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === 'bulletList' || node.type.name === 'orderedList' || node.type.name === 'table' || node.type.name === 'inlineImage') {
+        hasRichElement = true
+      }
+    })
+    return !hasRichElement
+  }
+
+  function runToolbarCommand(command: (editor: Editor) => void) {
+    const editor = activeEditorRef.current
+    if (editor && !editor.isDestroyed) {
+      command(editor)
+      return
+    }
+    const position = getFreePosition(lastCanvasPointRef.current, 36, 150)
+    const blockId = onCreateTextBlock(position)
+    pendingCommandRef.current = { blockId, command }
+    setActiveBlockId(blockId)
+  }
+
+  function insertTableInNewFrame() {
+    const position = getFreePosition(lastCanvasPointRef.current, 36, 180)
+    const tableHtml = '<table><tbody><tr><th><p></p></th><th><p></p></th><th><p></p></th></tr><tr><td><p></p></td><td><p></p></td><td><p></p></td></tr><tr><td><p></p></td><td><p></p></td><td><p></p></td></tr></tbody></table>'
+    const blockId = onCreateTextBlock(position, tableHtml)
+    setActiveBlockId(blockId)
+  }
+
+  function updateLastCanvasPoint(event: ReactPointerEvent<HTMLDivElement>) {
+    const canvas = event.currentTarget
+    const bounds = canvas.getBoundingClientRect()
+    if (!bounds.width) return
+    lastCanvasPointRef.current = {
+      x: Math.max(0, Math.min(96, ((event.clientX - bounds.left) / bounds.width) * 100)),
+      y: Math.max(0, event.clientY - bounds.top),
+    }
+  }
+
+  function createTextAt(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return
+    const position = getFreePosition(lastCanvasPointRef.current, 36, 150)
+    const blockId = onCreateTextBlock(position)
+    setActiveBlockId(blockId)
+  }
+
+  function addImageFile(file: File) {
+    if (!file.type.startsWith('image/')) {
+      setImageError('Wybierz plik obrazu.')
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setImageError('Obraz nie może przekraczać 20 MB.')
+      return
+    }
+    const position = getFreePosition(lastCanvasPointRef.current, 26, 180)
+    onAddImage(file, position)
+    setImageError('')
+  }
+
+  function insertImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (file) addImageFile(file)
+  }
+
+  function pasteClipboard(event: ReactClipboardEvent<HTMLElement>) {
+    const clipboardItems = Array.from(event.clipboardData.items)
+    const imageItem = clipboardItems.find((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    const file = imageItem?.getAsFile()
+      ?? Array.from(event.clipboardData.files).find((item) => item.type.startsWith('image/'))
+    if (file) {
+      event.preventDefault()
+      event.stopPropagation()
+      addImageFile(file)
+      return
+    }
+
+    if (activeEditorRef.current && !activeEditorRef.current.isDestroyed) return
+    if (event.target instanceof HTMLElement && (
+      event.target.isContentEditable
+      || event.target instanceof HTMLInputElement
+      || event.target instanceof HTMLTextAreaElement
+    )) return
+
+    const html = event.clipboardData.getData('text/html')
+    const text = event.clipboardData.getData('text/plain')
+    if (!html && !text) return
+    event.preventDefault()
+    const position = getFreePosition(lastCanvasPointRef.current, 36, 150)
+    const blockId = onCreateTextBlock(position, html || plainTextToHtml(text))
+    setActiveBlockId(blockId)
   }
 
   function updateDropPreview(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     const drag = blockDragRef.current
-    if (!drag) return
+    const canvas = canvasRef.current
+    if (!drag || !canvas) return
     const block = blocks.find((item) => item.id === drag.blockId)
-    const canvasBounds = event.currentTarget.getBoundingClientRect()
+    const canvasBounds = canvas.getBoundingClientRect()
     if (!block || canvasBounds.width === 0) return
-    const width = block.width ?? 82
+    const width = block.width ?? 36
     const x = Math.max(0, Math.min(100 - width, ((event.clientX - canvasBounds.left - drag.offsetX) / canvasBounds.width) * 100))
     const y = Math.max(0, event.clientY - canvasBounds.top - drag.offsetY)
-    const left = canvasBounds.left + (x / 100) * canvasBounds.width
-    const top = canvasBounds.top + y
-    const pixelWidth = (width / 100) * canvasBounds.width
-    const valid = block.type !== 'text' || !hasTextBlockOverlap(event.currentTarget, block.id, {
-      left,
-      top,
-      right: left + pixelWidth,
-      bottom: top + drag.height,
-    })
-    setDragPreview({ blockId: block.id, x, y, width, height: drag.height, valid })
+    const candidate = {
+      left: canvasBounds.left + (x / 100) * canvasBounds.width,
+      top: canvasBounds.top + y,
+      right: canvasBounds.left + ((x + width) / 100) * canvasBounds.width,
+      bottom: canvasBounds.top + y + drag.height,
+    }
+    setDragPreview({ blockId: block.id, x, y, width, height: drag.height, valid: !hasBlockOverlap(canvas, block.id, candidate) })
+  }
+
+  function startBlockDrag(event: DragEvent<HTMLElement>, blockId: string, type: NoteBlock['type']) {
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('.note-editor__block-remove, .note-editor__text-resize, .note-editor__image-resize')) {
+      event.preventDefault()
+      return
+    }
+    if (type === 'text' && !target?.closest('.note-editor__block-handle')) {
+      event.preventDefault()
+      return
+    }
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const canvasBounds = canvas.getBoundingClientRect()
+    const x = ((bounds.left - canvasBounds.left) / canvasBounds.width) * 100
+    const y = bounds.top - canvasBounds.top
+    event.dataTransfer.setData('application/x-note-block', blockId)
+    event.dataTransfer.setData('application/x-note-offset-x', String(event.clientX - bounds.left))
+    event.dataTransfer.setData('application/x-note-offset-y', String(event.clientY - bounds.top))
+    event.dataTransfer.effectAllowed = 'move'
+    blockDragRef.current = {
+      blockId,
+      offsetX: event.clientX - bounds.left,
+      offsetY: event.clientY - bounds.top,
+      height: bounds.height,
+    }
+    setDragPreview({ blockId, x, y, width: (bounds.width / canvasBounds.width) * 100, height: bounds.height, valid: true })
   }
 
   function finishBlockDrag() {
@@ -180,12 +314,65 @@ export default function NoteEditor({
     setDragPreview(null)
   }
 
-  function finishImageResize(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (imageResizeRef.current?.pointerId === event.pointerId) imageResizeRef.current = null
+  function startBlockResize(event: ReactPointerEvent<HTMLButtonElement>, block: NoteBlock) {
+    event.preventDefault()
+    event.stopPropagation()
+    const canvas = canvasRef.current
+    const bounds = event.currentTarget.closest('.note-editor__block')?.getBoundingClientRect()
+    if (!canvas || !bounds) return
+    const canvasBounds = canvas.getBoundingClientRect()
+    const x = block.x ?? 4
+    const y = block.y ?? 20
+    blockResizeRef.current = {
+      blockId: block.id,
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      width: block.width ?? 36,
+      height: bounds.height,
+      x,
+      y,
+      canvasWidth: canvasBounds.width,
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
+  function resizeBlock(event: ReactPointerEvent<HTMLButtonElement>) {
+    const resize = blockResizeRef.current
+    const canvas = canvasRef.current
+    if (!resize || resize.pointerId !== event.pointerId || !canvas) return
+    const block = blocks.find((item) => item.id === resize.blockId)
+    if (!block) return
+    const width = Math.max(18, Math.min(100, resize.width + ((event.clientX - resize.clientX) / resize.canvasWidth) * 100))
+    const height = block.type === 'image'
+      ? resize.height * ((width * resize.canvasWidth) / (resize.width * resize.canvasWidth))
+      : Math.max(80, Math.min(1200, resize.height + event.clientY - resize.clientY))
+    const canvasBounds = canvas.getBoundingClientRect()
+    const candidate = {
+      left: canvasBounds.left + (resize.x / 100) * canvasBounds.width,
+      top: canvasBounds.top + resize.y,
+      right: canvasBounds.left + ((resize.x + width) / 100) * canvasBounds.width,
+      bottom: canvasBounds.top + resize.y + height,
+    }
+    if (hasBlockOverlap(canvas, block.id, candidate)) return
+    onUpdateBlock(block.id, (current) => ({
+      ...current,
+      width,
+      ...(current.type === 'text' ? { height } : {}),
+      x: Math.min(resize.x, 100 - width),
+    }))
+  }
+
+  function finishBlockResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (blockResizeRef.current?.pointerId === event.pointerId) blockResizeRef.current = null
+  }
+
+  const canvasHeight = Math.max(820, canvasContentHeight, ...blocks.map((block) => (
+    (block.y ?? 20) + (block.type === 'text' ? block.height ?? 150 : 180) + 32
+  )))
+
   return (
-    <article className="note-editor">
+    <article className="note-editor" onPasteCapture={pasteClipboard}>
       <div className="note-editor__kicker"><span />NOTATKA</div>
       <h1 className="note-editor__title">{isRenaming ? (
         <input
@@ -213,104 +400,114 @@ export default function NoteEditor({
       <div className="note-editor__metadata">Ostatnia edycja: {new Date(updatedAt).toLocaleDateString()}</div>
       <hr className="note-editor__divider" />
       <div className="note-editor__toolbar">
-        <button type="button" onClick={onAddText}>+ Tekst</button>
-        <button type="button" onClick={() => imageInputRef.current?.click()}>+ Obraz</button>
-        <input ref={imageInputRef} className="note-editor__file-input" type="file" accept="image/*" onChange={onAddImage} />
+        <SharedTextToolbar
+          editor={activeEditor}
+          runCommand={runToolbarCommand}
+          onInsertImage={() => imageInputRef.current?.click()}
+          onInsertTable={insertTableInNewFrame}
+        />
+        <input
+          ref={imageInputRef}
+          className="note-editor__file-input"
+          type="file"
+          accept="image/*"
+          aria-label="Wybierz obraz do notatki"
+          onChange={insertImage}
+        />
+        {imageError && <span className="note-editor__image-error" role="alert">{imageError}</span>}
         <span className="note-editor__status" role="status" aria-live="polite">{editorMessage}</span>
       </div>
       <div
+        ref={canvasRef}
         className="note-editor__canvas"
+        tabIndex={0}
+        style={{ minHeight: `${canvasHeight}px` }}
+        onPointerDownCapture={updateLastCanvasPoint}
+        onDoubleClick={createTextAt}
         onDragOver={updateDropPreview}
-        onDrop={(event) => {
-          onMoveBlock(event)
+        onDrop={() => {
+          const drag = blockDragRef.current
+          if (dragPreview && drag) {
+            const position = dragPreview.valid
+              ? { x: dragPreview.x, y: dragPreview.y }
+              : getFreePosition({ x: dragPreview.x, y: dragPreview.y }, dragPreview.width, dragPreview.height, drag.blockId)
+            onMoveBlock(drag.blockId, position)
+          }
           finishBlockDrag()
         }}
       >
-        {blocks.map((block) => (
+        {textBlocks.map((block) => (
           <section
-            className={`note-editor__block note-editor__block--${block.type}${dragPreview?.blockId === block.id ? ' note-editor__block--dragging' : ''}`}
+            className={`note-editor__block note-editor__block--text${dragPreview?.blockId === block.id ? ' note-editor__block--dragging' : ''}`}
             data-block-id={block.id}
             key={block.id}
             draggable
-            onDragStart={(event) => {
-              if (event.target instanceof Element && event.target.closest('button')) {
-                event.preventDefault()
-                return
-              }
-              const bounds = event.currentTarget.getBoundingClientRect()
-              const edge = 12
-              const fromBorder = event.clientX - bounds.left <= edge
-                || bounds.right - event.clientX <= edge
-                || event.clientY - bounds.top <= edge
-                || bounds.bottom - event.clientY <= edge
-              if (!fromBorder) {
-                event.preventDefault()
-                return
-              }
-              event.dataTransfer.setData('application/x-note-block', block.id)
-              event.dataTransfer.setData('application/x-note-offset-x', String(event.clientX - bounds.left))
-              event.dataTransfer.setData('application/x-note-offset-y', String(event.clientY - bounds.top))
-              event.dataTransfer.effectAllowed = 'move'
-              blockDragRef.current = {
-                blockId: block.id,
-                offsetX: event.clientX - bounds.left,
-                offsetY: event.clientY - bounds.top,
-                height: bounds.height,
-              }
-              setDragPreview({
-                blockId: block.id,
-                x: block.x ?? 8,
-                y: block.y ?? 20,
-                width: block.width ?? 82,
-                height: bounds.height,
-                valid: true,
-              })
-            }}
+            onDragStart={(event) => startBlockDrag(event, block.id, 'text')}
             onDragEnd={finishBlockDrag}
-            style={{ left: `${block.x ?? 8}%`, top: `${block.y ?? 20}px`, width: `${block.width ?? 82}%` }}
+            style={{ left: `${block.x}%`, top: `${block.y}px`, width: `${block.width}%`, height: `${block.height}px` }}
           >
-            {block.type === 'text' ? (
-              <>
-                <button className="note-editor__block-remove" type="button" aria-label="Usun blok" onClick={() => onRemoveBlock(block.id)}>x</button>
-                <TextBlockEditor
-                  block={block}
-                  onChange={(text) => onUpdateBlock(block.id, (current) => current.type === 'text'
-                    ? { ...current, text, contentFormat: 'html' }
-                    : current)}
-                  onResizeStart={startTextResize}
-                  onResize={resizeText}
-                  onResizeEnd={finishTextResize}
-                  onResizeKeyDown={resizeTextWithKeyboard}
-                />
-              </>
-            ) : (
-              <>
-                <button className="note-editor__block-remove" type="button" aria-label="Usun blok" onClick={() => onRemoveBlock(block.id)}>x</button>
-                <figure className="note-editor__figure">
-                  {imageUrls[block.id] && <img className="note-editor__image" src={imageUrls[block.id]} alt={block.altText} draggable={false} />}
-                  {block.caption && <figcaption className="note-editor__caption">{block.caption}</figcaption>}
-                </figure>
-                <button
-                  className="note-editor__image-resize"
-                  type="button"
-                  aria-label="Zmien rozmiar obrazu"
-                  title="Przeciagnij naroznik, aby zmienic rozmiar"
-                  onPointerDown={(event) => startImageResize(event, block)}
-                  onPointerMove={(event) => resizeImage(event, block.id)}
-                  onPointerUp={finishImageResize}
-                  onPointerCancel={finishImageResize}
-                  onLostPointerCapture={finishImageResize}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-                    event.preventDefault()
-                    const width = Math.max(20, Math.min(100, block.width + (event.key === 'ArrowRight' ? 2 : -2)))
-                    onUpdateBlock(block.id, (current) => current.type === 'image'
-                      ? { ...current, width, x: Math.min(current.x ?? 8, 100 - width) }
-                      : current)
-                  }}
-                />
-              </>
-            )}
+            <button className="note-editor__block-handle" type="button" aria-label="Przesuń ramkę" title="Przeciągnij, aby przesunąć ramkę" draggable>
+              <span aria-hidden="true">⠿</span>
+            </button>
+            <button className="note-editor__block-remove" type="button" aria-label="Usuń ramkę" onClick={() => onRemoveBlock(block.id)}>×</button>
+            <TextBlockEditor
+              block={{ ...block, text: textBlockToHtml(block) }}
+              showToolbar={false}
+              autoFocus={activeBlockId === block.id}
+              onChange={(html) => onChangeText(block.id, html)}
+              onEditorReady={(editor) => handleEditorReady(block.id, editor)}
+              onActivate={(editor) => activateEditor(block.id, editor)}
+              onDeactivate={(editor) => deactivateEditor(block.id, editor)}
+            />
+            <button
+              className="note-editor__text-resize"
+              type="button"
+              aria-label="Zmień rozmiar ramki"
+              title="Przeciągnij, aby zmienić rozmiar ramki"
+              onPointerDown={(event) => startBlockResize(event, block)}
+              onPointerMove={resizeBlock}
+              onPointerUp={finishBlockResize}
+              onPointerCancel={finishBlockResize}
+              onLostPointerCapture={finishBlockResize}
+            />
+          </section>
+        ))}
+        {imageBlocks.map((block) => (
+          <section
+            className={`note-editor__block note-editor__block--image${dragPreview?.blockId === block.id ? ' note-editor__block--dragging' : ''}`}
+            data-block-id={block.id}
+            key={block.id}
+            draggable
+            onDragStart={(event) => startBlockDrag(event, block.id, 'image')}
+            onDragEnd={finishBlockDrag}
+            style={{ left: `${block.x ?? 8}%`, top: `${block.y ?? 20}px`, width: `${block.width}%` }}
+          >
+            <button className="note-editor__block-remove" type="button" aria-label="Usuń obraz" onClick={() => onRemoveBlock(block.id)}>×</button>
+            <figure className="note-editor__figure">
+              {imageUrls[block.id] && <img
+                className="note-editor__image"
+                src={imageUrls[block.id]}
+                alt={block.altText}
+                draggable={false}
+                onLoad={(event) => {
+                  const canvasBounds = canvasRef.current?.getBoundingClientRect()
+                  const imageBounds = event.currentTarget.getBoundingClientRect()
+                  if (canvasBounds) setCanvasContentHeight((height) => Math.max(height, imageBounds.bottom - canvasBounds.top + 32))
+                }}
+              />}
+              {block.caption && <figcaption className="note-editor__caption">{block.caption}</figcaption>}
+            </figure>
+            <button
+              className="note-editor__image-resize"
+              type="button"
+              aria-label="Zmień rozmiar obrazu"
+              title="Przeciągnij narożnik, aby zmienić rozmiar"
+              onPointerDown={(event) => startBlockResize(event, block)}
+              onPointerMove={resizeBlock}
+              onPointerUp={finishBlockResize}
+              onPointerCancel={finishBlockResize}
+              onLostPointerCapture={finishBlockResize}
+            />
           </section>
         ))}
         {dragPreview && (
@@ -320,7 +517,6 @@ export default function NoteEditor({
             style={{ left: `${dragPreview.x}%`, top: `${dragPreview.y}px`, width: `${dragPreview.width}%`, height: `${dragPreview.height}px` }}
           />
         )}
-        {blocks.length === 0 && <p className="note-editor__empty">Dodaj blok tekstu albo obraz.</p>}
       </div>
     </article>
   )

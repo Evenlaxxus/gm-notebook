@@ -70,6 +70,20 @@ function isOptionalNumber(value: unknown, min: number, max: number): boolean {
   return value === undefined || (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max)
 }
 
+function isValidTextContent(text: string): boolean {
+  const imageSources = [...text.matchAll(/src=(["'])data:image\/[^"']*\1/gi)]
+  for (const [source] of imageSources) {
+    const match = source.match(/^src=(["'])data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/]*={0,2})\1$/i)
+    if (!match) return false
+    const encoded = match[2]
+    if (encoded.length % 4 !== 0) return false
+    const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+    if ((encoded.length / 4) * 3 - padding > MAX_IMAGE_BYTES) return false
+  }
+  const textWithoutImages = text.replace(/src=(["'])data:image\/[^"']*\1/gi, 'src=""')
+  return textWithoutImages.length <= MAX_TEXT_LENGTH
+}
+
 function isBlob(value: unknown): value is Blob {
   const tag = Object.prototype.toString.call(value)
   return typeof Blob !== 'undefined'
@@ -87,7 +101,7 @@ function isValidBlock(value: unknown, ids: Set<string>): value is NoteBlock {
 
   if (value.type === 'text') {
     return typeof value.text === 'string'
-      && value.text.length <= MAX_TEXT_LENGTH
+      && isValidTextContent(value.text)
       && (value.contentFormat === undefined || value.contentFormat === 'html')
       && isOptionalNumber(value.width, 1, 100)
   }

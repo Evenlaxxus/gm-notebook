@@ -3,6 +3,8 @@
 .note-editor {
   width: 100%;
   min-height: 100%;
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding: 8px;
   color: var(--color-text);
@@ -60,29 +62,23 @@
 
   &__toolbar {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
+    flex-wrap: wrap;
     gap: 7px;
-    min-height: 36px;
     margin: 20px 0 8px;
 
-    > button {
-      min-height: 30px;
-      padding: 0 10px;
-      border: 1px solid var(--color-border-soft);
-      border-radius: 6px;
-      color: var(--color-text);
-      background: var(--color-control);
-      font: inherit;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
+    > .note-editor__shared-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 5px;
 
-      &:hover {
-        background: var(--color-accent-hover);
+      .note-editor__format-toolbar {
+        background: var(--color-surface-soft);
       }
     }
 
-    > span {
+    > .note-editor__status {
       margin-left: auto;
       color: var(--color-text-soft);
       font-size: 10px;
@@ -103,8 +99,25 @@
 
   &__canvas {
     position: relative;
+    flex: 1 0 820px;
     width: 100%;
     min-height: 820px;
+  }
+
+  &__canvas-text {
+    position: relative;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+
+    .note-editor__prose {
+      cursor: text;
+    }
+
+    p[style*='position: absolute'] {
+      z-index: 0;
+    }
   }
 
   &__drop-preview {
@@ -128,9 +141,10 @@
 
     &--text {
       min-width: 180px;
-      border: 3px solid transparent;
+      border: 2px solid transparent;
       border-radius: 5px;
-      cursor: grab;
+      cursor: text;
+      background: transparent;
 
       &:hover {
         border-color: var(--color-border-soft);
@@ -147,6 +161,47 @@
 
       .note-editor__prose {
         cursor: text;
+        background: transparent;
+
+        &:focus {
+          background: var(--color-control-focus);
+        }
+      }
+
+      .note-editor__content,
+      .note-editor__content > div,
+      .note-editor__prose {
+        min-height: 0;
+        height: 100%;
+      }
+
+      .note-editor__block-handle {
+        position: absolute;
+        z-index: 3;
+        top: -25px;
+        left: 0;
+        width: 28px;
+        height: 22px;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        border: 1px solid var(--color-border-soft);
+        border-radius: 4px;
+        color: var(--color-text-soft);
+        background: var(--color-surface-soft);
+        cursor: grab;
+        opacity: 0;
+        visibility: hidden;
+
+        &:active {
+          cursor: grabbing;
+        }
+      }
+
+      &:hover .note-editor__block-handle,
+      .note-editor__block-handle:focus-visible {
+        opacity: 1;
+        visibility: visible;
       }
 
       .note-editor__block-remove {
@@ -368,6 +423,89 @@
     }
   }
 
+  &__image-error {
+    color: var(--color-danger);
+    font-size: 11px;
+  }
+
+  &__inline-image {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: middle;
+    line-height: 0;
+    cursor: grab;
+    user-select: none;
+
+    &--left {
+      float: left;
+      margin: 4px 12px 8px 0;
+    }
+
+    &--right {
+      float: right;
+      margin: 4px 0 8px 12px;
+    }
+
+    &--none {
+      float: none;
+      margin: 0 3px;
+    }
+
+    > img {
+      display: block;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+    }
+
+    &--selected {
+      outline: 2px solid var(--color-accent-strong);
+      outline-offset: 2px;
+      cursor: grabbing;
+    }
+
+    &--dragging {
+      z-index: 3;
+      opacity: 0.8;
+      pointer-events: none;
+    }
+  }
+
+  &__inline-image-preview {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    opacity: 0.85;
+    object-fit: contain;
+  }
+
+  &__inline-image-resize {
+    position: absolute;
+    right: -7px;
+    bottom: -7px;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 1px solid var(--color-accent-strong);
+    border-radius: 3px;
+    background: var(--color-control);
+    cursor: nwse-resize;
+    touch-action: none;
+
+    &::after {
+      position: absolute;
+      inset: 3px;
+      background: repeating-linear-gradient(135deg, transparent 0 2px, var(--color-text-soft) 2px 3px, transparent 3px 4px);
+      content: '';
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent-strong);
+      outline-offset: 2px;
+    }
+  }
+
   &__format-toolbar--table {
     width: max-content;
     max-width: 100%;
@@ -379,6 +517,16 @@
     > div {
       height: 100%;
       min-height: 106px;
+    }
+  }
+
+  &__content--canvas {
+    height: 100%;
+    min-height: 100%;
+
+    > div {
+      height: 100%;
+      min-height: 100%;
     }
   }
 
@@ -477,6 +625,33 @@
       background: var(--color-accent-focus);
       pointer-events: none;
       content: '';
+    }
+
+    img {
+      display: inline-block;
+      max-width: 100%;
+      height: auto;
+      vertical-align: middle;
+    }
+  }
+
+  &__prose--canvas {
+    position: relative;
+    height: 100%;
+    min-height: 100%;
+    overflow: visible;
+    background: transparent;
+
+    p:not([style*='position: absolute']) {
+      position: relative;
+    }
+
+    p[style*='position: absolute'] {
+      right: 11px;
+    }
+
+    &:hover {
+      border-color: transparent;
     }
   }
 
