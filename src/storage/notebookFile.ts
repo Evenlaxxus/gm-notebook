@@ -2,7 +2,7 @@ import type { ImageBlock, Notebook, NoteBlock, TreeNode } from '../domain/model'
 import { isValidNotebook } from './indexedDb'
 
 const FILE_FORMAT = 'gm-notebook'
-const FILE_VERSION = 1
+const FILE_VERSION = 2
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
 type SerializedImageBlock = Omit<ImageBlock, 'blob'> & {
@@ -79,7 +79,11 @@ function deserializeImages(value: unknown): unknown {
 export async function exportNotebookFile(notebook: Notebook): Promise<string> {
   if (!isValidNotebook(notebook)) throw new Error('Dane notesu sa nieprawidlowe.')
   const serialized = await serializeNode(notebook.root)
-  return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, notebook: { id: notebook.id, root: serialized } }, null, 2)
+  return JSON.stringify({
+    format: FILE_FORMAT,
+    version: FILE_VERSION,
+    notebook: { id: notebook.id, root: serialized, counters: notebook.counters ?? [] },
+  }, null, 2)
 }
 
 export function importNotebookFile(contents: string): Notebook {
@@ -89,10 +93,10 @@ export function importNotebookFile(contents: string): Notebook {
   } catch {
     throw new Error('Wybrany plik nie zawiera poprawnego JSON.')
   }
-  if (!isRecord(value) || value.format !== FILE_FORMAT || value.version !== FILE_VERSION) {
+  if (!isRecord(value) || value.format !== FILE_FORMAT || (value.version !== 1 && value.version !== FILE_VERSION)) {
     throw new Error('Nieobslugiwany format pliku notesu.')
   }
   const notebook = deserializeImages(value.notebook)
   if (!isValidNotebook(notebook)) throw new Error('Plik zawiera nieprawidlowe dane notesu.')
-  return notebook
+  return { ...notebook, counters: notebook.counters ?? [] }
 }

@@ -1,4 +1,4 @@
-import type { Notebook, Note, NoteBlock, TreeNode } from '../domain/model'
+import type { Notebook, NotebookCounter, Note, NoteBlock, TreeNode } from '../domain/model'
 import { createId } from '../domain/ids'
 
 const DATABASE_NAME = 'gm-notebook'
@@ -8,6 +8,7 @@ const NOTEBOOK_KEY = 'current'
 const MAX_TREE_DEPTH = 50
 const MAX_TREE_NODES = 2000
 const MAX_NOTE_BLOCKS = 500
+const MAX_NOTEBOOK_COUNTERS = 100
 const MAX_TEXT_LENGTH = 100_000
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
@@ -121,6 +122,20 @@ function isValidBlock(value: unknown, ids: Set<string>): value is NoteBlock {
     && (value.alignment === 'left' || value.alignment === 'center' || value.alignment === 'right')
 }
 
+function isValidCounter(value: unknown, ids: Set<string>): value is NotebookCounter {
+  if (!isRecord(value) || !isValidId(value.id) || ids.has(value.id)) return false
+  ids.add(value.id)
+  return typeof value.name === 'string'
+    && value.name.trim().length > 0
+    && value.name.length <= 100
+    && typeof value.value === 'number'
+    && Number.isFinite(value.value)
+    && isOptionalNumber(value.x, 0, 1_000_000)
+    && isOptionalNumber(value.y, 0, 1_000_000)
+    && typeof value.x === 'number'
+    && typeof value.y === 'number'
+}
+
 function isValidNote(value: unknown, ids: Set<string>): value is Note {
   if (!isRecord(value) || !isValidId(value.id) || ids.has(value.id)) return false
   ids.add(value.id)
@@ -152,7 +167,11 @@ function isValidNode(value: unknown, ids: Set<string>, depth: number, count: { v
 export function isValidNotebook(value: unknown): value is Notebook {
   if (!isRecord(value) || !isValidId(value.id) || !isRecord(value.root)) return false
   const ids = new Set<string>()
-  return isValidNode(value.root, ids, 0, { value: 0 })
+  if (!isValidNode(value.root, ids, 0, { value: 0 })) return false
+  if (value.counters === undefined) return true
+  return Array.isArray(value.counters)
+    && value.counters.length <= MAX_NOTEBOOK_COUNTERS
+    && value.counters.every((counter) => isValidCounter(counter, ids))
 }
 
 function collectIds(value: unknown, ids: Set<string>) {
@@ -201,7 +220,11 @@ export async function loadNotebook(): Promise<Notebook | undefined> {
   if (!isValidNotebook(value)) throw new Error('Stored notebook data is invalid.')
   const usedIds = new Set<string>()
   collectIds(value.root, usedIds)
-  return { id: value.id, root: normalizeNode(value.root, usedIds) }
+  return {
+    id: value.id,
+    root: normalizeNode(value.root, usedIds),
+    counters: value.counters ?? [],
+  }
 }
 
 export async function saveNotebook(notebook: Notebook): Promise<void> {

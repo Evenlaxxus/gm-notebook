@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
 import '@xyflow/react/dist/style.css'
-import type { ImageBlock, Note, NoteBlock, TextBlock, TreeNode } from '../domain/model'
+import type { ImageBlock, NotebookCounter, Note, NoteBlock, TextBlock, TreeNode } from '../domain/model'
 import { createId as makeId } from '../domain/ids'
 import { createNote as makeNote, initialTree } from '../domain/initialTree'
 import { findFirstNode, findNode, findNodePath, findParentNode, getImagesInNode, moveNode, removeNode, updateNode } from '../domain/tree'
 import { deleteNotebook, loadNotebook, saveNotebook } from '../storage/indexedDb'
 import { exportNotebookFile, importNotebookFile } from '../storage/notebookFile'
+import CounterOverlay from '../features/counters/CounterOverlay'
 import NoteEditor from '../features/editor/NoteEditor'
 import TreeGraph from '../features/graph/TreeGraph'
 import './App.scss'
@@ -29,6 +30,8 @@ function findNamedNodes(node: TreeNode, query: string, path: string[] = []): { n
 
 function App() {
   const [tree, setTree] = useState(initialTree)
+  const [counters, setCounters] = useState<NotebookCounter[]>([])
+  const [counterSetRevision, setCounterSetRevision] = useState(0)
   const [selectedId, setSelectedId] = useState('')
   const [collapsedIds, setCollapsedIds] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
@@ -89,6 +92,8 @@ function App() {
       if (cancelled) return
       if (notebook) {
         setTree(notebook.root)
+        setCounters(notebook.counters ?? [])
+        setCounterSetRevision((revision) => revision + 1)
         setSelectedId('')
         setImageUrls(Object.fromEntries(getImagesInNode(notebook.root).map((block) => [block.id, URL.createObjectURL(block.blob)])))
       }
@@ -107,14 +112,14 @@ function App() {
     const saveVersion = ++saveVersionRef.current
     const timeout = window.setTimeout(() => {
       setStorageStatus('saving')
-      void saveNotebook({ id: 'main', root: tree }).then(() => {
+      void saveNotebook({ id: 'main', root: tree, counters }).then(() => {
         if (saveVersionRef.current === saveVersion) setStorageStatus('saved')
       }).catch(() => {
         if (saveVersionRef.current === saveVersion) setStorageStatus('error')
       })
     }, 500)
     return () => window.clearTimeout(timeout)
-  }, [tree, isHydrated, saveRetry])
+  }, [tree, counters, isHydrated, saveRetry])
 
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
@@ -195,7 +200,7 @@ function App() {
     setIsFileBusy(true)
     setFileMessage('')
     try {
-      const contents = await exportNotebookFile({ id: 'main', root: tree })
+      const contents = await exportNotebookFile({ id: 'main', root: tree, counters })
       const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }))
       const link = document.createElement('a')
       link.href = url
@@ -226,6 +231,8 @@ function App() {
       ]))
       Object.values(imageUrls).forEach((url) => URL.revokeObjectURL(url))
       setTree(notebook.root)
+      setCounters(notebook.counters ?? [])
+      setCounterSetRevision((revision) => revision + 1)
       setSelectedId(findFirstNode(notebook.root)?.id ?? '')
       setCollapsedIds([])
       setImageUrls(nextImageUrls)
@@ -247,6 +254,8 @@ function App() {
     try {
       await deleteNotebook()
       setTree(initialTree)
+      setCounters([])
+      setCounterSetRevision((revision) => revision + 1)
       setSelectedId(findFirstNode(initialTree)?.id ?? '')
       setImageUrls({})
       setCollapsedIds([])
@@ -377,6 +386,30 @@ function App() {
     setEditorMessage('Usunieto element.')
   }
 
+  function addCounter() {
+    const id = makeId()
+    setCounters((current) => {
+      let suffix = 1
+      while (current.some((counter) => counter.name === `Licznik ${suffix}`)) suffix += 1
+      const offset = (current.length % 5) * 28
+      return [...current, {
+        id,
+        name: `Licznik ${suffix}`,
+        value: 0,
+        x: Math.max(8, window.innerWidth - 256 - offset),
+        y: 76 + offset,
+      }]
+    })
+  }
+
+  function updateCounter(counterId: string, update: (counter: NotebookCounter) => NotebookCounter) {
+    setCounters((current) => current.map((counter) => counter.id === counterId ? update(counter) : counter))
+  }
+
+  function removeCounter(counterId: string) {
+    setCounters((current) => current.filter((counter) => counter.id !== counterId))
+  }
+
   return (
     <div className="notebook">
       <aside id="sidebar-panel" className={`sidebar${isSidebarOpen ? ' sidebar--open' : ''}`} aria-hidden={!isSidebarOpen} inert={!isSidebarOpen}>
@@ -422,6 +455,7 @@ function App() {
               onChange={importNotebook}
             />
             <div className="graph-view__status-actions">
+              <button className="graph-view__file-action" type="button" disabled={!isHydrated || storageStatus === 'load-error' || isFileBusy} onClick={addCounter}>Dodaj licznik</button>
               <button className="graph-view__file-action" type="button" disabled={!isHydrated || storageStatus === 'load-error' || isFileBusy} onClick={() => void exportNotebook()}>Eksportuj</button>
               <button className="graph-view__file-action" type="button" disabled={!isHydrated || storageStatus === 'load-error' || isFileBusy} onClick={() => notebookInputRef.current?.click()}>Wczytaj plik</button>
               <span className={`graph-view__save-status graph-view__save-status--${storageStatus}`} aria-live="polite">
@@ -495,6 +529,7 @@ function App() {
           </div>
         </section>
       </main>
+      <CounterOverlay key={counterSetRevision} counters={counters} onUpdate={updateCounter} onRemove={removeCounter} />
       {isSidebarOpen && <button className="sidebar-backdrop" type="button" aria-label="Zamknij panel boczny" onClick={() => setIsSidebarOpen(false)} />}
       {dialog && <div className="dialog__backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialog(null) }}>
         <form className="dialog__form" role="dialog" aria-modal="true" aria-labelledby="dialog-title" onSubmit={submitDialog}>

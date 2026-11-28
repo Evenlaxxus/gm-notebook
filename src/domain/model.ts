@@ -1,6 +1,15 @@
 export interface Notebook {
   id: string
   root: TreeNode
+  counters?: NotebookCounter[]
+}
+
+export interface NotebookCounter {
+  id: string
+  name: string
+  value: number
+  x: number
+  y: number
 }
 
 export interface TreeNode {
