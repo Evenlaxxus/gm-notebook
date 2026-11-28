@@ -9,7 +9,7 @@ import { AlignLeft, AlignRight, Bold, Columns3, ImagePlus, Italic, List, ListMin
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { TextBlock } from '../../domain/model'
-import { textBlockToHtml } from './textBlockContent'
+import { parseCanvasParagraphPosition, textBlockToHtml } from './textBlockContent'
 
 const MAX_INLINE_IMAGE_BYTES = 20 * 1024 * 1024
 
@@ -399,20 +399,14 @@ const extensions = [
         attributes: {
           canvasIndent: {
             default: null,
-            parseHTML: (element) => {
-              const indent = Number.parseFloat(element.style.left || element.style.marginLeft)
-              return Number.isFinite(indent) ? indent : null
-            },
+            parseHTML: (element) => parseCanvasParagraphPosition(element, 'left'),
             renderHTML: (attributes) => attributes.canvasIndent === null
               ? {}
               : { style: `position: absolute; left: ${attributes.canvasIndent}px; top: auto; z-index: 0; margin: 0` },
           },
           canvasTop: {
             default: null,
-            parseHTML: (element) => {
-              const top = Number.parseFloat(element.style.top || element.style.marginTop)
-              return Number.isFinite(top) ? top : null
-            },
+            parseHTML: (element) => parseCanvasParagraphPosition(element, 'top'),
             renderHTML: (attributes) => attributes.canvasTop === null
               ? {}
               : { style: `position: absolute; top: ${attributes.canvasTop}px; z-index: 0` },
