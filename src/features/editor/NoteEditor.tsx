@@ -33,7 +33,9 @@ type BlockDragPreview = {
   valid: boolean
 }
 
-type BlockDrag = { blockId: string; offsetX: number; offsetY: number; height: number }
+type OccupiedFrame = { id: string; left: number; top: number; width: number; height: number }
+
+type BlockDrag = { blockId: string; offsetX: number; offsetY: number; width: number; height: number }
 
 type BlockResize = {
   blockId: string
@@ -65,6 +67,7 @@ export default function NoteEditor({
   const [draftTitle, setDraftTitle] = useState(title)
   const [renameError, setRenameError] = useState('')
   const [dragPreview, setDragPreview] = useState<BlockDragPreview | null>(null)
+  const [occupiedFrames, setOccupiedFrames] = useState<OccupiedFrame[]>([])
   const [canvasContentHeight, setCanvasContentHeight] = useState(820)
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
@@ -260,24 +263,29 @@ export default function NoteEditor({
     setActiveBlockId(blockId)
   }
 
-  function updateDropPreview(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault()
+  function getDropPreview(clientX: number, clientY: number): BlockDragPreview | null {
     const drag = blockDragRef.current
     const canvas = canvasRef.current
-    if (!drag || !canvas) return
+    if (!drag || !canvas) return null
     const block = blocks.find((item) => item.id === drag.blockId)
     const canvasBounds = canvas.getBoundingClientRect()
-    if (!block || canvasBounds.width === 0) return
-    const width = block.width ?? 36
-    const x = Math.max(0, Math.min(100 - width, ((event.clientX - canvasBounds.left - drag.offsetX) / canvasBounds.width) * 100))
-    const y = Math.max(0, event.clientY - canvasBounds.top - drag.offsetY)
+    if (!block || canvasBounds.width === 0) return null
+    const width = drag.width
+    const x = Math.max(0, Math.min(100 - width, ((clientX - canvasBounds.left - drag.offsetX) / canvasBounds.width) * 100))
+    const y = Math.max(0, clientY - canvasBounds.top - drag.offsetY)
     const candidate = {
       left: canvasBounds.left + (x / 100) * canvasBounds.width,
       top: canvasBounds.top + y,
       right: canvasBounds.left + ((x + width) / 100) * canvasBounds.width,
       bottom: canvasBounds.top + y + drag.height,
     }
-    setDragPreview({ blockId: block.id, x, y, width, height: drag.height, valid: !hasBlockOverlap(canvas, block.id, candidate) })
+    return { blockId: block.id, x, y, width, height: drag.height, valid: !hasBlockOverlap(canvas, block.id, candidate) }
+  }
+
+  function updateDropPreview(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    const preview = getDropPreview(event.clientX, event.clientY)
+    if (preview) setDragPreview(preview)
   }
 
   function startBlockDrag(event: DragEvent<HTMLElement>, blockId: string, type: NoteBlock['type']) {
@@ -304,14 +312,28 @@ export default function NoteEditor({
       blockId,
       offsetX: event.clientX - bounds.left,
       offsetY: event.clientY - bounds.top,
+      width: (bounds.width / canvasBounds.width) * 100,
       height: bounds.height,
     }
+    setOccupiedFrames(Array.from(canvas.querySelectorAll<HTMLElement>('.note-editor__block'))
+      .filter((block) => block.dataset.blockId !== blockId)
+      .map((block) => {
+        const frameBounds = block.getBoundingClientRect()
+        return {
+          id: block.dataset.blockId ?? '',
+          left: frameBounds.left - canvasBounds.left + canvas.scrollLeft - canvas.clientLeft,
+          top: frameBounds.top - canvasBounds.top + canvas.scrollTop - canvas.clientTop,
+          width: frameBounds.width,
+          height: frameBounds.height,
+        }
+      }))
     setDragPreview({ blockId, x, y, width: (bounds.width / canvasBounds.width) * 100, height: bounds.height, valid: true })
   }
 
   function finishBlockDrag() {
     blockDragRef.current = null
     setDragPreview(null)
+    setOccupiedFrames([])
   }
 
   function startBlockResize(event: ReactPointerEvent<HTMLButtonElement>, block: NoteBlock) {
@@ -425,12 +447,14 @@ export default function NoteEditor({
         onPointerDownCapture={updateLastCanvasPoint}
         onDoubleClick={createTextAt}
         onDragOver={updateDropPreview}
-        onDrop={() => {
+        onDrop={(event) => {
+          event.preventDefault()
           const drag = blockDragRef.current
-          if (dragPreview && drag) {
-            const position = dragPreview.valid
-              ? { x: dragPreview.x, y: dragPreview.y }
-              : getFreePosition({ x: dragPreview.x, y: dragPreview.y }, dragPreview.width, dragPreview.height, drag.blockId)
+          const preview = getDropPreview(event.clientX, event.clientY)
+          if (preview && drag) {
+            const position = preview.valid
+              ? { x: preview.x, y: preview.y }
+              : getFreePosition({ x: preview.x, y: preview.y }, preview.width, preview.height, drag.blockId)
             onMoveBlock(drag.blockId, position)
           }
           finishBlockDrag()
@@ -509,6 +533,14 @@ export default function NoteEditor({
               onLostPointerCapture={finishBlockResize}
             />
           </section>
+        ))}
+        {occupiedFrames.map((frame) => (
+          <div
+            className="note-editor__occupied-preview"
+            key={frame.id}
+            aria-hidden="true"
+            style={{ left: `${frame.left}px`, top: `${frame.top}px`, width: `${frame.width}px`, height: `${frame.height}px` }}
+          />
         ))}
         {dragPreview && (
           <div

@@ -314,6 +314,16 @@
     }
   }
 
+  &__occupied-preview {
+    position: absolute;
+    z-index: 2;
+    box-sizing: border-box;
+    border: 2px solid var(--color-warning);
+    border-radius: 5px;
+    background: rgb(251 188 4 / 14%);
+    pointer-events: none;
+  }
+
   &__block-remove {
     min-width: 0;
     height: auto;
@@ -662,7 +672,6 @@
   &__image {
     width: 100%;
     height: auto;
-    max-height: 440px;
     display: block;
     object-fit: contain;
   }
